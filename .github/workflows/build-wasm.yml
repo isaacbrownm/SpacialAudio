@@ -1,0 +1,43 @@
+name: Build WASM
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run C unit tests
+        run: make test && make clean
+
+      - name: Install Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git /tmp/emsdk
+          /tmp/emsdk/emsdk install latest
+          /tmp/emsdk/emsdk activate latest
+
+      - name: Build single-file WASM and offline HTML
+        run: |
+          source /tmp/emsdk/emsdk_env.sh
+          make wasm
+          mkdir -p dist
+          cp spatial3d.js dist/
+          cp web/Spatial.html dist/index.html
+          python3 - << 'PY'
+          import json
+          from pathlib import Path
+          glue = Path("spatial3d.js").read_text()
+          html = Path("web/Spatial.html").read_text()
+          encoded = json.dumps(glue).replace("</", "<\/")
+          assert "const WASM_GLUE=null;" in html
+          Path("dist/Spatial_offline.html").write_text(html.replace("const WASM_GLUE=null;", f"const WASM_GLUE={encoded};", 1))
+          PY
+
+      - name: Upload spatial3d-web (includes Spatial_offline.html)
+        uses: actions/upload-artifact@v4
+        with:
+          name: spatial3d-web
+          path: dist/
