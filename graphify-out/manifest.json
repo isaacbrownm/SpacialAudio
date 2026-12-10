@@ -1,0 +1,80 @@
+{
+  ".github/workflows/build-wasm.yml": {
+    "mtime": 1796927152.085723,
+    "seen": 1796927161.3171859,
+    "ast_hash": "279de26fc30463b29ccf7ae0dc82ac61",
+    "semantic_hash": ""
+  },
+  ".github/workflows/update-graphify.yml": {
+    "mtime": 1796927152.085723,
+    "seen": 1796927161.3171933,
+    "ast_hash": "4ba7f4674f27016b5640c510b82e9158",
+    "semantic_hash": ""
+  },
+  "src/hrtf_tables.c": {
+    "mtime": 1796927152.0897229,
+    "seen": 1796927161.3171961,
+    "ast_hash": "5ccb7d795fc75022439afc85b45e1931",
+    "semantic_hash": ""
+  },
+  "src/hrtf_tables.h": {
+    "mtime": 1796927152.0897229,
+    "seen": 1796927161.3171978,
+    "ast_hash": "5bb46359b2e2ba07742a41f8f0debf00",
+    "semantic_hash": ""
+  },
+  "src/sa_calib.c": {
+    "mtime": 1796927152.0897229,
+    "seen": 1796927161.3171995,
+    "ast_hash": "2b0fddb9fcda8ab60212875d9cb10da2",
+    "semantic_hash": ""
+  },
+  "src/sa_dir.c": {
+    "mtime": 1796927152.0897229,
+    "seen": 1796927161.3172007,
+    "ast_hash": "46f67fc6877776c4ef702b0b79e5f501",
+    "semantic_hash": ""
+  },
+  "src/sa_engine.h": {
+    "mtime": 1796927152.0897229,
+    "seen": 1796927161.3172023,
+    "ast_hash": "0c3e6fd3c36014f9a6ef5b9f64fe9f5e",
+    "semantic_hash": ""
+  },
+  "src/sa_render.c": {
+    "mtime": 1796927152.0897229,
+    "seen": 1796927161.3172035,
+    "ast_hash": "b1d3b023f69a3d86b10e9c7fd129fee1",
+    "semantic_hash": ""
+  },
+  "src/sa_room.c": {
+    "mtime": 1796927152.0897229,
+    "seen": 1796927161.3172045,
+    "ast_hash": "582a21bfc4a832bb1dc4939c942e49a7",
+    "semantic_hash": ""
+  },
+  "src/sa_wasm.c": {
+    "mtime": 1796927152.0897229,
+    "seen": 1796927161.3172057,
+    "ast_hash": "0d4475482670a45ed5899a5a29996296",
+    "semantic_hash": ""
+  },
+  "tests/test_core.c": {
+    "mtime": 1796927152.0906527,
+    "seen": 1796927161.317207,
+    "ast_hash": "cbf3445473b511a86109a5666973ffb7",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1796927152.085723,
+    "seen": 1796927161.3172085,
+    "ast_hash": "84462134c453512e29fb0f882842c6c7",
+    "semantic_hash": ""
+  },
+  "web/Spatial.html": {
+    "mtime": 1796927152.090723,
+    "seen": 1796927161.31721,
+    "ast_hash": "1cc0130bd5eb416ff86f5d92509f5c04",
+    "semantic_hash": ""
+  }
+}
