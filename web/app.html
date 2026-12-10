@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Spatial House</title>
+<style>
+:root{--bg:#0b0c10;--panel:#14161c;--fg:#eceef2;--dim:#8d93a1;--line:#2a2e39;--acc:#8fe3ff;color-scheme:dark}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+main{height:100%;display:flex;flex-direction:column;gap:10px;padding:calc(12px + env(safe-area-inset-top,0px)) 16px calc(12px + env(safe-area-inset-bottom,0px));max-width:980px;margin:0 auto}
+header,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between}
+header b{font-weight:500;letter-spacing:.2em;text-transform:uppercase;font-size:12px}
+button,.file{font:inherit;color:var(--dim);background:none;border:1px solid var(--line);border-radius:999px;padding:7px 14px;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+button:hover,.file:hover{color:var(--fg)}
+button[aria-pressed=true]{background:var(--fg);border-color:var(--fg);color:var(--bg)}
+button:focus-visible,.file:focus-within{outline:2px solid var(--acc);outline-offset:2px}
+#stage{flex:1;min-height:0;position:relative;background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#where{position:absolute;left:14px;top:10px;color:var(--dim);font-size:12px;pointer-events:none}
+#card{min-height:74px;display:flex;flex-direction:column;justify-content:center;gap:8px;text-align:center}
+#card .row{justify-content:center}
+#msg{color:var(--dim)}
+#pad{justify-content:center;flex-wrap:nowrap;gap:6px}
+#pad button{flex:1;max-width:64px;padding:8px 0;font-size:17px}
+@media (hover:hover) and (pointer:fine){#pad{display:none}}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+#intro{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:24px;z-index:5}
+#intro[hidden],[hidden]{display:none!important}
+#intro h1{font-weight:300;font-size:clamp(34px,9vw,64px);letter-spacing:.12em;text-transform:uppercase}
+#intro p{color:var(--dim);max-width:38ch}
+#go{padding:13px 40px;background:var(--fg);color:var(--bg);font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <b>Spatial House</b>
+ <div class="row" role="group" aria-label="Activity" id="modes"><button data-a="explore" aria-pressed="true">Explore</button><button data-a="find">Find it</button><button data-a="tune">Tune ears</button></div>
+ <div class="row" role="group" aria-label="Rendering" id="render"><button data-s="0" aria-pressed="true">3D</button><button data-s="1" aria-pressed="false">Stereo</button></div>
+</header>
+<div id="stage"><canvas id="c" aria-label="Map of the house with you, the sounds and the paths sound takes"></canvas><div id="where"></div></div>
+<div id="card" aria-live="polite"><p id="msg"></p><div class="row" id="actions"></div></div>
+<div class="row" id="pad" aria-label="Movement">
+ <button data-k="ArrowLeft" aria-label="Turn left">⟲</button><button data-k="KeyA" aria-label="Step left">←</button><button data-k="KeyW" aria-label="Forward">↑</button><button data-k="KeyS" aria-label="Back">↓</button><button data-k="KeyD" aria-label="Step right">→</button><button data-k="ArrowRight" aria-label="Turn right">⟳</button>
+</div>
+<div class="row" style="justify-content:center">
+ <button id="mute" aria-pressed="false">Mute</button>
+ <button id="echo" aria-pressed="true">Echoes</button>
+ <button id="verb" aria-pressed="true">Reverb</button>
+ <button id="rays" aria-pressed="true">Show sound paths</button>
+ <button id="gyro" aria-pressed="false" hidden>Head tracking</button>
+ <label class="file">Add your own sound<input id="file" type="file" accept="audio/*"></label>
+</div>
+</main>
+<div id="intro"><h1>Spatial House</h1><p>Four rooms, each with its own acoustics. Walk around, turn your head, and hear sound bounce off walls and bend through doorways. Use headphones.</p><button id="go">Enter</button><p id="err"></p></div>
+<script>
+'use strict';
+/* Runs inside the AudioWorklet (and, as a fallback, on the main thread). */
+function Engine(bytes){
+ const m=new WebAssembly.Instance(new WebAssembly.Module(bytes),{env:{sinf:Math.sin,cosf:Math.cos,expf:Math.exp,powf:Math.pow,exp2f:x=>2**x,asinf:Math.asin}}).exports;
+ m.init();
+ const FS=48000,N=128,tw=2*Math.PI/FS;let seed=1;
+ const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2147483648)-1;
+ const SY={
+  bell(){let n=0,age=9,f=440,p=0,q=0,st=0;const pt=[0,3,5,2,4,7,5,3,1,4,6,3];
+   return()=>{if(n--<=0){n=24000;const k=pt[st++%12];f=440*2**(([0,2,4,7,9][k%5]+12*((k/5)|0))/12);age=0}
+    p+=tw*f;q+=tw*f*3.5;age+=1/FS;return Math.sin(p+3*Math.exp(-age*9)*Math.sin(q))*Math.exp(-age*4.5)*.5+(age<.004?rnd()*.3:0)}},
+  pluck(){let n=0,age=9,f=110,p=0,y=0,st=0;const pt=[0,3,5,7,5,3,10,7];
+   return()=>{if(n--<=0){n=18000;f=110*2**([0,3,5,7,10][pt[st%8]%5]/12+(pt[st++%8]/5|0));age=0}
+    p=(p+f/FS)%1;age+=1/FS;y+=(.03+.4*Math.exp(-age*10))*((2*p-1)-y);return y*Math.exp(-age*5)*1.1}},
+  pad(){const p=[0,.2,.4,.6,.8,.1,.3,.5],f=[110,110.4,164.8,165.3,220,220.6,261.6,262.2];let y=0,t=0;
+   return()=>{t+=1/FS;let s=0;for(let i=0;i<8;i++){p[i]=(p[i]+f[i]/FS)%1;s+=2*p[i]-1}y+=.04*(s-y);return y*.07*(.7+.3*Math.sin(t*.4))}},
+  drip(){let n=0,age=9,f=900;return()=>{if(n--<=0){n=14000+((rnd()+1)*9000|0);f=900+rnd()*300;age=0}age+=1/FS;
+    return Math.sin(6.2832*f*age*(1+age*9))*Math.exp(-age*38)*.7}},
+  burst(){let n=0,age=9,y=0;return()=>{if(n--<=0){n=14400;age=0}age+=1/FS;y+=.8*(rnd()-y);return age<.12?y*Math.min(1,age*400)*Math.min(1,(.12-age)*60)*.6:0}},
+  clip(data){let i=0;return()=>{if(i>=data.length)i=0;return data[i++]}}
+ };
+ const gen=[],lv=[0,0,0,0,0,0];let tick=0,playing=1,mem=null,view=null;
+ const heap=()=>{if(mem!==m.memory.buffer){mem=m.memory.buffer;view=new Float32Array(mem)}return view};
+ return{
+  m,heap,
+  msg(d){
+   if(d.t==='listener')m.listener(...d.v);
+   else if(d.t==='source'){if(d.kind&&d.on)gen[d.i]=d.data?SY.clip(d.data):SY[d.kind]();m.source(d.i,d.x,d.y,d.z,d.gain,d.on?1:0);if(!d.on)gen[d.i]=null}
+   else if(d.t==='options')m.options(d.stereo,d.echoes,d.reverb,d.master);
+   else if(d.t==='snap')m.snap();
+   else if(d.t==='preview')m.tune_preview(d.step,d.choice);
+   else if(d.t==='commit')m.tune_commit();
+   else if(d.t==='reset')m.tune_reset();
+   else if(d.t==='play')playing=d.v;
+  },
+  block(L,R){
+   let h=heap();
+   for(let s=0;s<6;s++){const g=gen[s],p=m.input(s)>>2;let pk=0;
+    for(let i=0;i<N;i++){const v=g&&playing?g():0;h[p+i]=v;const a=v<0?-v:v;if(a>pk)pk=a}
+    lv[s]=Math.max(pk,lv[s]*.97)}
+   m.render(N);h=heap();
+   const l=m.outl()>>2,r=m.outr()>>2;L.set(h.subarray(l,l+N));R.set(h.subarray(r,r+N));
+   if(++tick%12)return null;
+   const p=m.paths()>>2;return{paths:h.slice(p,p+14*m.npaths()),levels:lv.slice(),rt60:m.rt60()};
+  }
+ };
+}
+const bytes=Uint8Array.from(atob('__WASM__'),c=>c.charCodeAt(0));
+const probe=Engine(bytes);probe.msg({t:'listener',v:[1,1,1.6,0,0]});
+const ROOMS=[],DOORS=[];
+{const f=probe.heap(),r=probe.m.rooms()>>2,d=probe.m.doors()>>2,i=new Int32Array(probe.m.memory.buffer);
+ const names=['Stone hall','Living room','Studio','Tiled room'];
+ for(let k=0;k<4;k++){const a=r+k*6;ROOMS.push({x0:f[a],y0:f[a+1],x1:f[a+2],y1:f[a+3],name:names[k]})}
+ for(let k=0;k<4;k++){const a=d+k*5;DOORS.push({v:i[a+2],x:f[a+3],y:f[a+4]})}}
+
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const COLORS=['#8fe3ff','#ff9ecb','#ffd479','#9dff9a','#c3a6ff','#ffffff'];
+const HOUSE=[{i:0,kind:'bell',x:5.5,y:4.6,z:1.8,gain:.9},{i:1,kind:'pluck',x:10.4,y:2,z:1.1,gain:.9},{i:2,kind:'pad',x:10,y:8.3,z:1.2,gain:1.4},{i:3,kind:'drip',x:1.6,y:8.4,z:2.2,gain:.9}];
+const me={x:3.5,y:2,yaw:Math.PI/2,pitch:0};
+let sources=HOUSE.map(s=>({...s,on:true})),clip=null,activity='explore',stereo=0,echo=1,verb=1,rays=true,muted=false;
+let post=()=>{},ctx=null,state={paths:[],levels:[0,0,0,0,0,0],rt60:0};
+const sendListener=()=>post({t:'listener',v:[me.x,me.y,1.6,me.yaw,me.pitch]});
+const sendSource=(s,restart)=>post({t:'source',i:s.i,x:s.x,y:s.y,z:s.z,gain:s.gain,on:s.on,kind:restart?s.kind:null,data:restart?s.data:null});
+const sendOptions=()=>post({t:'options',stereo,echoes:echo,reverb:verb,master:muted?0:.55});
+function load(list){for(let i=0;i<6;i++)post({t:'source',i,x:0,y:0,z:0,gain:0,on:false});sources=list;for(const s of list)sendSource(s,true);post({t:'snap'})}
+const house=()=>HOUSE.map(s=>({...s,on:true})).concat(clip?[clip]:[]);
+
+async function start(){
+ const AC=window.AudioContext||window.webkitAudioContext;ctx=new AC({sampleRate:48000,latencyHint:'interactive'});
+ const onState=s=>{if(s)state=s};
+ try{
+  const code='const Engine='+Engine.toString()+';registerProcessor("house",class extends AudioWorkletProcessor{constructor(o){super();this.e=Engine(o.processorOptions.bytes);this.port.onmessage=m=>this.e.msg(m.data)}process(i,o){const s=this.e.block(o[0][0],o[0][1]);if(s)this.port.postMessage(s);return true}})';
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code],{type:'text/javascript'})));
+  const node=new AudioWorkletNode(ctx,'house',{numberOfInputs:0,outputChannelCount:[2],processorOptions:{bytes}});
+  node.port.onmessage=e=>onState(e.data);node.connect(ctx.destination);post=m=>node.port.postMessage(m);
+ }catch(e){
+  console.warn('AudioWorklet unavailable',e);
+  const eng=Engine(bytes),sp=ctx.createScriptProcessor(1024,0,2);
+  sp.onaudioprocess=ev=>{const L=ev.outputBuffer.getChannelData(0),R=ev.outputBuffer.getChannelData(1);
+   for(let k=0;k<1024;k+=128)onState(eng.block(L.subarray(k,k+128),R.subarray(k,k+128)))};
+  sp.connect(ctx.destination);post=m=>eng.msg(m);window._sp=sp;
+ }
+ await ctx.resume();
+}
+
+/* ---------------------------------------------------------- movement */
+function blocked(ax,ay,bx,by){
+ if(bx<.25||bx>11.75||by<.25||by>9.75)return true;
+ for(const [v,wall] of [[1,7],[0,6]]){
+  const a=v?ax:ay,b=v?bx:by,along=v?by:bx;
+  if((Math.abs(b-wall)<.18||(a-wall)*(b-wall)<0)&&!DOORS.some(d=>d.v===v&&Math.abs(along-(v?d.y:d.x))<.45))return true;
+ }
+ return false;
+}
+function move(dx,dy){
+ if(!blocked(me.x,me.y,me.x+dx,me.y))me.x+=dx;
+ if(!blocked(me.x,me.y,me.x,me.y+dy))me.y+=dy;
+}
+const keys=new Set();
+function step(dt){
+ const k=c=>keys.has(c)?1:0;
+ const turn=k('ArrowLeft')+k('KeyQ')-k('ArrowRight')-k('KeyE');
+ const fwd=k('KeyW')+k('ArrowUp')-k('KeyS')-k('ArrowDown'),side=k('KeyD')-k('KeyA');
+ if(activity!=='explore'||!(turn||fwd||side))return;
+ me.yaw+=turn*2.4*dt;
+ const c=Math.cos(me.yaw),s=Math.sin(me.yaw),v=2.2*dt/(Math.hypot(fwd,side)||1);
+ move((fwd*c+side*s)*v,(fwd*s-side*c)*v);sendListener();
+}
+
+/* ---------------------------------------------------------- find it */
+const game={round:0,rounds:10,target:0,guess:null,until:0,log:{0:[],1:[]},started:0};
+const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+function say(text,buttons=[]){
+ $('#msg').textContent=text;const a=$('#actions');a.textContent='';
+ for(const [label,fn] of buttons){const b=document.createElement('button');b.textContent=label;b.onclick=fn;a.append(b)}
+}
+function summary(){
+ return[0,1].map(s=>{const l=game.log[s];if(!l.length)return null;
+  const mean=l.reduce((t,r)=>t+r.err,0)/l.length,fb=l.filter(r=>r.fb).length;
+  return `${s?'Stereo':'3D'}: ${mean.toFixed(0)}° average error, front/back right ${fb}/${l.length}`}).filter(Boolean).join(' · ');
+}
+function newRound(){
+ game.guess=null;game.target=Math.random()*2*Math.PI-Math.PI;game.round++;
+ const a=me.yaw+game.target;
+ load([{i:0,kind:'burst',x:me.x+2*Math.cos(a),y:me.y+2*Math.sin(a),z:1.6,gain:1.3,on:true}]);
+ say(`Round ${game.round} of ${game.rounds}. Your head is still. Tap on the ring where you hear it.`);
+}
+function guess(angle){
+ if(activity!=='find'||game.guess!==null||!game.round)return;
+ game.guess=wrap(angle-me.yaw);
+ const err=Math.abs(wrap(game.guess-game.target))*180/Math.PI,fb=Math.cos(game.guess)*Math.cos(game.target)>0;
+ game.log[stereo].push({err,fb});
+ const done=game.round>=game.rounds;
+ say(`${err.toFixed(0)}° off. ${done?summary()+'. Switch between 3D and Stereo and play again to compare.':''}`,[[done?'Play again':'Next sound',()=>{if(done)game.round=0;newRound()}]]);
+}
+function findIntro(){
+ game.round=0;load([]);Object.assign(me,{x:3.5,y:3,yaw:Math.PI/2});sendListener();post({t:'snap'});
+ say('Ten hidden sounds. Point to each one by ear, then try again in the other mode and see which is more accurate. '+summary(),[['Start',newRound]]);
+}
+
+/* ---------------------------------------------------------- tune ears */
+let tune={step:0,timer:0};
+function audition(){
+ clearInterval(tune.timer);let which=1;
+ const flip=()=>{post({t:'preview',step:tune.step,choice:which});
+  const a=$$('#actions button');if(a.length>2)a.forEach((b,i)=>b.style.borderColor=i===(which>0?0:1)?'var(--acc)':'');which=-which};
+ flip();tune.timer=setInterval(flip,1500);
+}
+function tuneStep(){
+ if(tune.step>=5){clearInterval(tune.timer);say('Done. Your choices are applied. Play Find it to check whether they help.',[['Start over',tuneReset]]);return}
+ const choose=c=>{post({t:'preview',step:tune.step,choice:c});post({t:'commit'});tune.step++;tuneStep()};
+ say(`${tune.step+1} of 5. Two versions alternate. Which sounds more clearly in front of you, and outside your head?`,
+  [['Version A',()=>choose(1)],['Version B',()=>choose(-1)],['No difference',()=>choose(0)]]);
+ audition();
+}
+function tuneReset(){post({t:'reset'});tune.step=0;tuneStep()}
+function tuneIntro(){
+ Object.assign(me,{x:3.5,y:3,yaw:Math.PI/2});sendListener();
+ load([{i:0,kind:'burst',x:3.5,y:5,z:1.6,gain:1.3,on:true}]);
+ say('Everyone’s ears are different. Five quick choices adjust the 3D filter. The change is subtle.',[['Begin',tuneStep],['Reset to default',()=>post({t:'reset'})]]);
+}
+
+function setActivity(a){
+ const was=activity;activity=a;clearInterval(tune.timer);keys.clear();
+ if(was==='tune')post({t:'preview',step:0,choice:0});
+ $$('#modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.a===a));
+ if(a==='find')findIntro();
+ else if(a==='tune'){tune.step=0;tuneIntro()}
+ else{load(house());sendListener();say('Move with W A S D, turn with ← → or by dragging. Drag a coloured sound to move it.')}
+}
+
+/* ---------------------------------------------------------- drawing */
+const cv=$('#c'),g=cv.getContext('2d');let view={s:1,ox:0,oy:0,w:0,h:0};
+const X=x=>view.ox+x*view.s,Y=y=>view.oy+(10-y)*view.s;
+const circle=(x,y,r)=>{g.beginPath();g.arc(x,y,r,0,7)};
+function draw(){
+ const w=cv.clientWidth,h=cv.clientHeight,dpr=devicePixelRatio||1;
+ if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr)}
+ g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
+ const s=Math.min((w-32)/12,(h-56)/10);view={s,ox:(w-12*s)/2,oy:(h-10*s)/2+8,w,h};
+ const here=ROOMS.findIndex(r=>me.x>=r.x0&&me.x<r.x1&&me.y>=r.y0&&me.y<r.y1);
+ ROOMS.forEach((r,i)=>{g.fillStyle=i===here?'#1d212b':'#171a22';g.fillRect(X(r.x0),Y(r.y1),(r.x1-r.x0)*s,(r.y1-r.y0)*s);
+  g.fillStyle='#596072';g.font='12px system-ui,sans-serif';g.fillText(r.name,X(r.x0)+8,Y(r.y1)+18)});
+ g.strokeStyle='#59607a';g.lineWidth=3;
+ for(const r of ROOMS)g.strokeRect(X(r.x0),Y(r.y1),(r.x1-r.x0)*s,(r.y1-r.y0)*s);
+ g.strokeStyle='#1d212b';g.lineWidth=5;
+ for(const d of DOORS){g.beginPath();g.moveTo(X(d.x-(d.v?0:.6)),Y(d.y-(d.v?.6:0)));g.lineTo(X(d.x+(d.v?0:.6)),Y(d.y+(d.v?.6:0)));g.stroke()}
+ const reveal=activity!=='find'||game.guess!==null;
+ const p=state.paths,t=performance.now()/1000;
+ if(rays&&activity==='explore'&&!stereo)for(let a=0;a<p.length;a+=14){
+  const src=p[a],kind=p[a+1],level=p[a+2],n=p[a+3];
+  g.strokeStyle=COLORS[src];g.globalAlpha=Math.min(.85,.06+level*(kind===2?.9:1.4))*(.35+.65*Math.min(1,state.levels[src]*4));
+  g.lineWidth=kind===2?1:2;g.setLineDash(kind===2?[3,6]:[10,6]);g.lineDashOffset=(t*40)%(kind===2?9:16);
+  g.beginPath();for(let i=0;i<n;i++)g[i?'lineTo':'moveTo'](X(p[a+4+2*i]),Y(p[a+5+2*i]));g.stroke();
+ }
+ g.setLineDash([]);g.globalAlpha=1;
+ if(reveal)for(const o of sources){const l=Math.min(1,state.levels[o.i]*2),x=X(o.x),y=Y(o.y);
+  g.fillStyle=COLORS[o.i];g.globalAlpha=.18;circle(x,y,9+l*22);g.fill();g.globalAlpha=1;circle(x,y,7);g.fill()}
+ const mx=X(me.x),my=Y(me.y);
+ if(activity==='find'){g.strokeStyle='#59607a';g.lineWidth=1.5;circle(mx,my,2*s);g.stroke();
+  if(game.guess!==null){const a=me.yaw+game.guess;g.strokeStyle='#eceef2';circle(X(me.x+2*Math.cos(a)),Y(me.y+2*Math.sin(a)),11);g.stroke()}}
+ g.save();g.translate(mx,my);g.rotate(-me.yaw);g.fillStyle='#eceef2';circle(0,0,10);g.fill();
+ g.beginPath();g.moveTo(17,0);g.lineTo(8,-6);g.lineTo(8,6);g.fill();circle(0,-11,3.5);g.fill();circle(0,11,3.5);g.fill();g.restore();
+ const where=here<0?'':`${ROOMS[here].name} · reverb ${state.rt60.toFixed(2)} s`;
+ if($('#where').textContent!==where)$('#where').textContent=where;
+}
+let last=0;
+function loop(now){step(Math.min(.05,(now-last)/1000||0));last=now;draw();requestAnimationFrame(loop)}
+
+/* ---------------------------------------------------------- input */
+let drag=null;
+const world=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left-view.ox)/view.s,10-(e.clientY-r.top-view.oy)/view.s]};
+cv.onpointerdown=e=>{const[x,y]=world(e);
+ if(activity==='find'){if(Math.hypot(x-me.x,y-me.y)>.3)guess(Math.atan2(y-me.y,x-me.x));return}
+ if(activity!=='explore')return;
+ const hit=sources.find(o=>Math.hypot(o.x-x,o.y-y)*view.s<24);
+ drag={source:hit,px:e.clientX};cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(!drag)return;
+ if(drag.source){const[x,y]=world(e);drag.source.x=Math.min(11.8,Math.max(.2,x));drag.source.y=Math.min(9.8,Math.max(.2,y));sendSource(drag.source)}
+ else{me.yaw-=(e.clientX-drag.px)*.012;drag.px=e.clientX;sendListener()}};
+cv.onpointerup=cv.onpointercancel=()=>drag=null;
+const MOVE=/^(Key[WASDQE]|Arrow)/;
+addEventListener('keydown',e=>{if(MOVE.test(e.code)&&!e.metaKey&&!e.ctrlKey){e.preventDefault();keys.add(e.code)}});
+addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>keys.clear());
+$$('#pad button').forEach(b=>{b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);keys.add(b.dataset.k)};
+ b.onpointerup=b.onpointercancel=()=>keys.delete(b.dataset.k)});
+$$('#modes button').forEach(b=>b.onclick=()=>setActivity(b.dataset.a));
+$$('#render button').forEach(b=>b.onclick=()=>{stereo=+b.dataset.s;$$('#render button').forEach(x=>x.setAttribute('aria-pressed',x===b));sendOptions();
+ if(activity==='find')findIntro()});
+const toggle=(id,fn)=>$(id).onclick=()=>$(id).setAttribute('aria-pressed',fn());
+toggle('#mute',()=>{muted=!muted;sendOptions();return muted});
+toggle('#echo',()=>{echo^=1;sendOptions();return !!echo});
+toggle('#verb',()=>{verb^=1;sendOptions();return !!verb});
+toggle('#rays',()=>rays=!rays);
+$('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!ctx)return;
+ try{const buf=await ctx.decodeAudioData(await f.arrayBuffer()),data=new Float32Array(buf.length);
+  for(let c=0;c<buf.numberOfChannels;c++){const d=buf.getChannelData(c);for(let i=0;i<d.length;i++)data[i]+=d[i]/buf.numberOfChannels}
+  setActivity('explore');
+  let x=me.x+Math.cos(me.yaw),y=me.y+Math.sin(me.yaw);if(blocked(me.x,me.y,x,y)){x=me.x;y=me.y}
+  clip={i:4,kind:'clip',data,x,y,z:1.5,gain:1,on:true};load(house());say(`“${f.name}” is now playing as the white dot. Drag it anywhere.`);
+ }catch(err){say('That file could not be read as audio. Try a WAV or MP3.')}};
+/* Phone orientation drives yaw and pitch, relative to where you were facing when it was switched on. */
+let zero=null,base=0;
+function orient(e){
+ if(e.alpha==null||activity!=='explore')return;
+ const a=e.alpha*Math.PI/180;if(zero===null){zero=a;base=me.yaw}
+ me.yaw=base+wrap(a-zero);sendListener();
+}
+if(window.DeviceOrientationEvent&&matchMedia('(pointer:coarse)').matches)$('#gyro').hidden=false;
+$('#gyro').onclick=async()=>{const b=$('#gyro');
+ if(b.getAttribute('aria-pressed')==='true'){removeEventListener('deviceorientation',orient);b.setAttribute('aria-pressed',false);return}
+ try{if(DeviceOrientationEvent.requestPermission&&await DeviceOrientationEvent.requestPermission()!=='granted')return}catch(_){return}
+ zero=null;addEventListener('deviceorientation',orient);b.setAttribute('aria-pressed',true)};
+$('#go').onclick=async()=>{
+ try{await start()}catch(e){$('#err').textContent='Audio could not start: '+e.message;return}
+ $('#intro').hidden=true;sendOptions();setActivity('explore')};
+window.addEventListener('visibilitychange',()=>{if(ctx)document.hidden?ctx.suspend():ctx.resume()});
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

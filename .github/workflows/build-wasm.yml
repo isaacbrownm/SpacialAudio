@@ -19,24 +19,20 @@ jobs:
           /tmp/emsdk/emsdk install latest
           /tmp/emsdk/emsdk activate latest
 
-      - name: Build single-file WASM and offline HTML
+      - name: Build the single-file WASM library
         run: |
           source /tmp/emsdk/emsdk_env.sh
           make wasm
           mkdir -p dist
           cp spatial3d.js dist/
-          cp web/Spatial.html dist/index.html
-          python3 - << 'PY'
-          import json
-          from pathlib import Path
-          glue = Path("spatial3d.js").read_text()
-          html = Path("web/Spatial.html").read_text()
-          encoded = json.dumps(glue).replace("</", "<\/")
-          assert "const WASM_GLUE=null;" in html
-          Path("dist/Spatial_offline.html").write_text(html.replace("const WASM_GLUE=null;", f"const WASM_GLUE={encoded};", 1))
-          PY
 
-      - name: Upload spatial3d-web (includes Spatial_offline.html)
+      - name: Build the offline web app
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang lld
+          make web
+          cp web/Spatial.html dist/index.html
+
+      - name: Upload spatial3d-web (index.html is the offline app)
         uses: actions/upload-artifact@v4
         with:
           name: spatial3d-web

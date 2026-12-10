@@ -97,6 +97,57 @@ static inline void read_delayed(const float *restrict line, float *restrict out,
 
 static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+/* Shared tail: 24 modal FIRs, late reverb, headphone EQ, limiter. NULL reverb input means
+ * "derive it from the direct output"; NULL dry means nothing extra is mixed in. */
+void sa_output_stage(SaEngine *e, float *out_L, float *out_R,
+                     const float *rev_in_L, const float *rev_in_R,
+                     const float *dry_L, const float *dry_R, int N, float alpha) {
+    const float inv = 1.0f / (float)N;
+    /* 12 persistent-state FIRs per ear, block form on a linear history buffer */
+    for (int ear = 0; ear < 2; ear++) {
+        float *restrict y = ear ? out_R : out_L;
+        memset(y, 0, (size_t)N * sizeof(float));
+        for (int r = 0; r < SA_RANK; r++) {
+            float *buf = e->fir[ear][r];
+            memcpy(buf + SA_TAPS - 1, e->bus[ear][r], (size_t)N * sizeof(float));
+            const float *base = buf + SA_TAPS - 1;
+            for (int k = 0; k < SA_TAPS; k += 4) {
+                const float h0 = V_eigen[r][k],     h1 = V_eigen[r][k + 1];
+                const float h2 = V_eigen[r][k + 2], h3 = V_eigen[r][k + 3];
+                const float *restrict p = base - k;
+                for (int n = 0; n < N; n++)
+                    y[n] += h0 * p[n] + h1 * p[n - 1] + h2 * p[n - 2] + h3 * p[n - 3];
+            }
+            memmove(buf, buf + N, (SA_TAPS - 1) * sizeof(float));
+        }
+    }
+
+    /* Step 6: late reverb, headphone EQ, headroom (with per-sample gain/wet smoothing) */
+    const float wet_tgt = LD(e->wet_mix), gain_tgt = LD(e->master_gain);
+    const float wet_start  = (alpha >= 1.0f) ? wet_tgt  : e->cur_wet;
+    const float gain_start = (alpha >= 1.0f) ? gain_tgt : e->cur_gain;
+    const float wet_end    = wet_start  + alpha * (wet_tgt  - wet_start);
+    const float gain_end   = gain_start + alpha * (gain_tgt - gain_start);
+    const float dwet  = (wet_end  - wet_start)  * inv;
+    const float dgain = (gain_end - gain_start) * inv;
+    for (int n = 0; n < N; n++) {
+        const float wet  = wet_start  + dwet  * (float)(n + 1);
+        const float gain = gain_start + dgain * (float)(n + 1);
+        const float send_L = rev_in_L ? rev_in_L[n] : 0.35f * out_L[n];
+        const float send_R = rev_in_R ? rev_in_R[n] : 0.35f * out_R[n];
+        const float wall[SA_FDN_LINES] = {
+            send_L, send_R, -send_L, -send_R, send_L, -send_R, -send_L, send_R
+        };
+        float rev_L, rev_R;
+        sa_fdn_tick(&e->fdn, wall, &rev_L, &rev_R);
+        out_L[n] = gain * biquad_tick(&e->hptf[0], out_L[n] + (dry_L ? dry_L[n] : 0.0f) + wet * rev_L);
+        out_R[n] = gain * biquad_tick(&e->hptf[1], out_R[n] + (dry_R ? dry_R[n] : 0.0f) + wet * rev_R);
+    }
+    e->cur_wet  = wet_end;
+    e->cur_gain = gain_end;
+    sa_limiter_process(&e->limiter, out_L, out_R, N);
+}
+
 int sa_render(SaEngine *e, SpatialSource *srcs, int n_srcs, const float *const *mono,
               float *out_L, float *out_R, int block_len) {
     if (!e || !out_L || !out_R || n_srcs < 0 || block_len <= 0 || block_len > SA_MAX_BLOCK) return -1;
@@ -172,47 +223,6 @@ int sa_render(SaEngine *e, SpatialSource *srcs, int n_srcs, const float *const *
         }
     }
 
-    /* 12 persistent-state FIRs per ear, block form on a linear history buffer */
-    for (int ear = 0; ear < 2; ear++) {
-        float *restrict y = ear ? out_R : out_L;
-        memset(y, 0, (size_t)N * sizeof(float));
-        for (int r = 0; r < SA_RANK; r++) {
-            float *buf = e->fir[ear][r];
-            memcpy(buf + SA_TAPS - 1, e->bus[ear][r], (size_t)N * sizeof(float));
-            const float *base = buf + SA_TAPS - 1;
-            for (int k = 0; k < SA_TAPS; k += 4) {
-                const float h0 = V_eigen[r][k],     h1 = V_eigen[r][k + 1];
-                const float h2 = V_eigen[r][k + 2], h3 = V_eigen[r][k + 3];
-                const float *restrict p = base - k;
-                for (int n = 0; n < N; n++)
-                    y[n] += h0 * p[n] + h1 * p[n - 1] + h2 * p[n - 2] + h3 * p[n - 3];
-            }
-            memmove(buf, buf + N, (SA_TAPS - 1) * sizeof(float));
-        }
-    }
-
-    /* Step 6: late reverb, headphone EQ, headroom (with per-sample gain/wet smoothing) */
-    const float wet_tgt = LD(e->wet_mix), gain_tgt = LD(e->master_gain);
-    const float wet_start  = (alpha >= 1.0f) ? wet_tgt  : e->cur_wet;
-    const float gain_start = (alpha >= 1.0f) ? gain_tgt : e->cur_gain;
-    const float wet_end    = wet_start  + alpha * (wet_tgt  - wet_start);
-    const float gain_end   = gain_start + alpha * (gain_tgt - gain_start);
-    const float dwet  = (wet_end  - wet_start)  * inv;
-    const float dgain = (gain_end - gain_start) * inv;
-    for (int n = 0; n < N; n++) {
-        const float wet  = wet_start  + dwet  * (float)(n + 1);
-        const float gain = gain_start + dgain * (float)(n + 1);
-        const float send_L = 0.35f * out_L[n], send_R = 0.35f * out_R[n];
-        const float wall[SA_FDN_LINES] = {
-            send_L, send_R, -send_L, -send_R, send_L, -send_R, -send_L, send_R
-        };
-        float rev_L, rev_R;
-        sa_fdn_tick(&e->fdn, wall, &rev_L, &rev_R);
-        out_L[n] = gain * biquad_tick(&e->hptf[0], out_L[n] + wet * rev_L);
-        out_R[n] = gain * biquad_tick(&e->hptf[1], out_R[n] + wet * rev_R);
-    }
-    e->cur_wet  = wet_end;
-    e->cur_gain = gain_end;
-    sa_limiter_process(&e->limiter, out_L, out_R, N);
+    sa_output_stage(e, out_L, out_R, NULL, NULL, NULL, NULL, N, alpha);
     return 0;
 }

@@ -116,6 +116,9 @@ void sa_engine_set_er_coef(SaEngine *e, const float front_u[2][SA_RANK]);
 int  sa_render(SaEngine *e, SpatialSource *srcs, int n_srcs, const float *const *mono,
                float *out_L, float *out_R, int block_len);
 void sa_enable_flush_to_zero(void);        /* call once on the audio thread */
+void sa_output_stage(SaEngine *e, float *out_L, float *out_R,
+                     const float *rev_in_L, const float *rev_in_R,
+                     const float *dry_L, const float *dry_R, int block_len, float alpha);
 
 /* ------------------------------------------------------------ 5-click calibration */
 void sa_ttt_apply_click(float z_fast[HRTF_LORA], int click_idx, float choice_sign);

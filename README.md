@@ -2,7 +2,19 @@
 
 Stripped-down C11 binaural spatial audio engine (48 kHz) with the rainstorm demo removed and a minimal C/WASM API (`src/sa_wasm.c`) ready to compile with Emscripten (`emcc`) into a single self-contained JS+WASM file for HTML / `AudioWorklet`.
 
+## Spatial House (web app)
+`web/Spatial.html` is a single offline file that runs this C engine as WebAssembly: four rooms with
+different acoustics, wall and floor echoes from their true directions, sound bending through
+doorways, distance delay and Doppler, a localisation game (3D vs stereo) and a 5-step ear tuner.
+Edit `web/app.html`, then `make web` (needs `clang` and `lld`; no Emscripten).
+
+Limits: first-order and corner reflections only, one fixed floor plan, and head tracking has
+not been tried on a physical phone.
+
 ## Files
+- `src/sa_world.c` / `sa_world.h` — rooms, doorways, reflections, distance, paths
+- `wasm/` — freestanding WebAssembly exports; `tools/build_web.py` — builds the app
+- `tests/test_world.c` — delay, Doppler, doorway, click and stereo-level checks
 - `src/sa_engine.h` — core types and public C API
 - `src/sa_render.c` — ITD fractional delay, modal projection, 24-bus 128-tap FIR render, seqlock
 - `src/sa_room.c` — 3-slot early reflections, 8-line Householder FDN reverb, biquad HpTF EQ, peak limiter, knife-edge diffraction
